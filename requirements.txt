@@ -1,0 +1,11 @@
+fastapi[standard]
+sqlalchemy>=2.0
+psycopg[binary]
+redis
+python-dotenv
+pydantic-settings
+python-jose[cryptography]
+passlib[bcrypt]
+pytest
+httpx
+python-multipart
