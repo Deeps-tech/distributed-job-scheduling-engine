@@ -1,5 +1,5 @@
 fastapi[standard]==0.115.12
-uvicorn[standard]==0.34.0s
+uvicorn[standard]==0.34.0
 sqlalchemy>=2.0
 psycopg[binary]
 redis
