@@ -13,7 +13,9 @@ type Job = {
 };
 type JobLog = { level?: string; message: string; created_at: string };
 
-const API = "/api";
+
+const API = (import.meta.env.VITE_API_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+
 const statuses = ["all", "queued", "scheduled", "dispatched", "running", "completed", "failed", "cancelled"];
 
 function niceDate(value?: string | null) {
