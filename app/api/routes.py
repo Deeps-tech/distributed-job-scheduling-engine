@@ -1,3 +1,5 @@
+import hashlib
+from sqlalchemy.exc import IntegrityError
 from datetime import datetime, timezone
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Header, status
@@ -22,31 +24,91 @@ def register(data: RegisterRequest, db: Session = Depends(get_db)):
     return {"message": "Account created"}
 
 
-@router.post("/auth/token", response_model=TokenResponse)
-def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == form.username.lower()).first()
-    if not user or not verify_password(form.password, user.password_hash):
-        raise HTTPException(401, "Incorrect email or password")
-    return {"access_token": create_access_token(str(user.id)), "token_type": "bearer"}
-
 
 @router.post("/jobs/", response_model=JobResponse, status_code=201)
-def create_job(data: JobCreate, db: Session = Depends(get_db),
-               user: User | None = Depends(current_user),
-               idempotency_header: str | None = Header(default=None, alias="Idempotency-Key")):
-    key = idempotency_header or data.idempotency_key
-    if key:
-        existing = db.query(Job).filter(Job.idempotency_key == key).first()
+def create_job(
+    data: JobCreate,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(current_user),
+    idempotency_header: str | None = Header(
+        default=None,
+        alias="Idempotency-Key"
+    )
+):
+    raw_key = idempotency_header or data.idempotency_key
+    raw_key = raw_key.strip() if raw_key else None
+
+    owner_id = user.id if user else None
+
+    scoped_key = None
+
+    if raw_key:
+        scope = str(owner_id) if owner_id else "anonymous"
+        scoped_key = hashlib.sha256(
+            f"{scope}:{raw_key}".encode("utf-8")
+        ).hexdigest()
+
+        # Backward compatibility with previously stored raw keys.
+        legacy = db.query(Job).filter(
+            Job.idempotency_key == raw_key
+        ).first()
+
+        if legacy and legacy.owner_id == owner_id:
+            return legacy
+
+        # Check the new user-scoped key.
+        existing = db.query(Job).filter(
+            Job.idempotency_key == scoped_key
+        ).first()
+
         if existing:
             return existing
+
     run_at = data.run_at or datetime.now(timezone.utc)
-    job = Job(owner_id=user.id if user else None, name=data.name, task_type=data.task_type,
-              payload=data.payload, priority=data.priority, run_at=run_at,
-              max_attempts=data.max_attempts, timeout_seconds=data.timeout_seconds,
-              idempotency_key=key)
-    db.add(job); db.commit(); db.refresh(job)
-    db.add(JobLog(job_id=job.id, message="Job accepted")); db.commit()
-    return job
+
+    job = Job(
+        owner_id=owner_id,
+        name=data.name,
+        task_type=data.task_type,
+        payload=data.payload,
+        priority=data.priority,
+        run_at=run_at,
+        max_attempts=data.max_attempts,
+        timeout_seconds=data.timeout_seconds,
+        idempotency_key=scoped_key
+    )
+
+    try:
+        db.add(job)
+        db.flush()
+
+        db.add(
+            JobLog(
+                job_id=job.id,
+                message="Job accepted"
+            )
+        )
+
+        db.commit()
+        db.refresh(job)
+
+        return job
+
+    except IntegrityError:
+        db.rollback()
+
+        if scoped_key:
+            existing = db.query(Job).filter(
+                Job.idempotency_key == scoped_key
+            ).first()
+
+            if existing and existing.owner_id == owner_id:
+                return existing
+
+        raise HTTPException(
+            status_code=409,
+            detail="Duplicate job request or database constraint conflict"
+        )
 
 
 @router.get("/jobs/", response_model=list[JobResponse])
