@@ -14,7 +14,12 @@ type Job = {
 type JobLog = { level?: string; message: string; created_at: string };
 
 
-const API = (import.meta.env.VITE_API_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+const API = (
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV
+    ? "http://127.0.0.1:8000"
+    : "https://pulsequeues-api.onrender.com")
+).replace(/\/+$/, "");
 
 const statuses = ["all", "queued", "scheduled", "dispatched", "running", "completed", "failed", "cancelled"];
 
@@ -163,8 +168,7 @@ export default function App() {
           <div className="heading-meta"><span className="meta-icon"><Cpu size={16}/></span><div><b>Engine status</b><small>{error ? "Needs attention" : "Operational"}</small></div></div>
         </section>
 
-        {error && <div className="error-banner"><CircleAlert size={17}/><span>{error}. Check that FastAPI is running at localhost:8000.</span><button onClick={() => void refresh()}>Retry</button></div>}
-
+        {error && <div className="error-banner"><CircleAlert size={17}/><span>{error}</span><button onClick={() => void refresh()}>Retry</button></div>}
         <section className="metrics-grid">
           <Metric label="Total jobs" value={stats.total} icon={<Layers3 size={18}/>} note="All submitted workloads" color="blue"/>
           <Metric label="In progress" value={stats.active} icon={<Activity size={18}/>} note="Waiting or executing" color="violet"/>
